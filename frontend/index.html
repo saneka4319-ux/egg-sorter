@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Детектирование яиц и поиск пустых ячеек</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; }
+    .panel { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+    #stats { margin-bottom: 10px; font-size: 14px; }
+    canvas { max-width: 100%; border: 1px solid #d1d5db; display: block; }
+    #details { margin-top: 12px; font-size: 13px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h1>Детектирование яиц в упаковке и поиск пустых ячеек</h1>
+  <div class="panel">
+    <input id="fileInput" type="file" accept="image/*" />
+    <button id="analyzeBtn" type="button">Проверить</button>
+  </div>
+  <div id="stats">Яиц: 0 | Пустых ячеек: 0 | Сетка: 0x0 | Суммарный объём: ~0 см³</div>
+  <canvas id="canvas"></canvas>
+  <div id="details"></div>
+
+  <script>
+    const fileInput = document.getElementById("fileInput");
+    const analyzeBtn = document.getElementById("analyzeBtn");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const statsEl = document.getElementById("stats");
+    const detailsEl = document.getElementById("details");
+
+    function drawResult(img, data) {
+      canvas.width = img.width;
+      canvas.height = img.height;
+      ctx.drawImage(img, 0, 0);
+
+      // Зелёные рамки и подписи — яйца
+      ctx.setLineDash([]);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#16a34a";
+      ctx.font = "bold 13px Arial";
+
+      for (const d of data.detections || []) {
+        const [x1, y1, x2, y2] = d.bbox;
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+        const text = `#${d.id} ${d.width_px}x${d.height_px}px ~${d.volume_cm3}cm3`;
+        const textY = y1 >= 20 ? y1 - 5 : y2 + 16;
+        ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+        ctx.fillRect(x1, textY - 13, ctx.measureText(text).width + 8, 18);
+        ctx.fillStyle = "#86efac";
+        ctx.fillText(text, x1 + 4, textY);
+      }
+
+      // Красные пунктирные рамки — пустые ячейки
+      ctx.setLineDash([8, 5]);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#dc2626";
+      ctx.font = "bold 14px Arial";
+      for (const cell of data.empty_cells || []) {
+        const [x1, y1, x2, y2] = cell.bbox;
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        ctx.fillStyle = "#dc2626";
+        ctx.fillText(`R${cell.row}C${cell.col}`, x1 + 4, y1 + 18);
+      }
+      ctx.setLineDash([]);
+
+      statsEl.textContent =
+        `Яиц: ${data.eggs_count} | Пустых ячеек: ${data.missing_count} | Сетка: ${data.grid_rows}x${data.grid_cols} | Суммарный объём: ~${data.total_volume_cm3} см³ (масштаб: ${data.px_per_cm} px/см)`;
+
+      const items = (data.detections || []).map(
+        (d) => `<li>Яйцо #${d.id}: <b>${d.width_px} × ${d.height_px} px</b>, объём ≈ <b>${d.volume_cm3} см³</b> (conf ${d.confidence})</li>`
+      );
+      detailsEl.innerHTML = items.length ? `<ul>${items.join("")}</ul>` : "";
+    }
+
+    analyzeBtn.addEventListener("click", async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      analyzeBtn.disabled = true;
+      statsEl.textContent = "Обработка...";
+      detailsEl.innerHTML = "";
+      try {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+
+        const formData = new FormData();
+        formData.append("file", file);
+        const resp = await fetch("/predict", { method: "POST", body: formData });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || resp.status);
+        drawResult(img, data);
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        statsEl.textContent = `Ошибка: ${e.message}`;
+      } finally {
+        analyzeBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
